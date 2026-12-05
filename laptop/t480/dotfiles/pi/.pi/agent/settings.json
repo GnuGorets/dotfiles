@@ -1,4 +1,5 @@
 {
+  "shellPath": "~/.pi/agent/bin/pi-zsh",
   "lastChangelogVersion": "1.8.0",
   "theme": "hackerman",
   "defaultProvider": "openai-codex-2",
