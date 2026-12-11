@@ -33,7 +33,7 @@
       <button type="button" id="submit-btn" class="primary">
         Submit<span class="key">⌘↵</span>
       </button>
-      <span id="approval-notice" hidden>Edits require review before implementation.</span>
+      <span id="approval-notice" hidden>Approval starts implementation. Feedback requires another review.</span>
     </header>
     <div id="toc" hidden>
       <div class="toc-panel">
@@ -73,6 +73,12 @@
           document
             .getElementById("submit-btn")
             .setAttribute("aria-describedby", "approval-notice");
+          if (data.style === "terminal") {
+            const header = document.querySelector("header");
+            new ResizeObserver(() => {
+              document.body.style.paddingBottom = `${header.offsetHeight}px`;
+            }).observe(header);
+          }
         }
         const srcLines = data.source.split("\n");
         document.documentElement.style.setProperty(
@@ -729,7 +735,7 @@
           }
           if (ev.key === "q") {
             ev.preventDefault();
-            if (!ev.repeat) {
+            if (!planApproval && !ev.repeat) {
               disarmSubmit();
               submit();
             }

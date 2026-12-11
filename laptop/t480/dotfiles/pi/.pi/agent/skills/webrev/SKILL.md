@@ -33,28 +33,22 @@ Add `--notes` for undecided options. Require `approve_plan: true`, valid `notes`
 
 If Submit requires any plan change, including writing selected scope into plan, apply only authorized edits, show diff, and reopen updated plan with `--approve-plan`. Omit resolved cards. Do not implement in that round. If validated Submit leaves plan unchanged, has no new notes, and resolves all required decisions, start implementation in same turn without asking again. Do not rewrite unchanged plan just to reopen it.
 
-Use ordinary review for plan-only or review-only requests. Ordinary Submit never authorizes implementation. Cancel stops review. Errors, timeouts, and unverified results do not authorize implementation. If webrev is unavailable or disallowed, show plan and unresolved choices in chat and get explicit approval there before implementing. Do not treat plan approval as permission to publish, commit, or perform operations that require separate consent.
+Use ordinary review for plan-only or review-only requests. Ordinary Submit never authorizes implementation. Cancel stops review. Only verified plan submission authorizes implementation. If webrev is unavailable or disallowed, show plan and unresolved choices in chat and get explicit approval there before implementing. Do not treat plan approval as permission to publish, commit, or perform operations that require separate consent.
 
 ## Pi execution
 
 Run review with Pi's normal `bash` tool as foreground command and set timeout long enough for user review. Page handles user input, so command needs no shell TTY. Do not wrap review in `interactive_shell`: it returns `sessionId` before command exits. Running session does not prove page opened or notes arrived.
 
-Before reporting review opened, require both:
-- `webrev: page <id>` on stderr.
-- matching ID with `state: "loaded"` under target session's `htmlOverlays`.
+Wait for Bash to finish. Webrev checks for explicit page load failure during polling. `webrev: page <id>` means agterm accepted its open request, not that page loaded. If asked to diagnose pending review, check matching ID and state in target session's `htmlOverlays` via `agtermctl tree --json`. Add `--window "$AGTERM_WINDOW_ID"` and `--socket "$AGTERM_SOCKET"` when set. Do not check whether closed page is still loaded after Submit.
 
-While review is pending, check with `agtermctl tree --json`, adding `--window "$AGTERM_WINDOW_ID"` and `--socket "$AGTERM_SOCKET"` when set. If either check fails, read stderr and report failure or unresolved state. Do not claim success based on session creation alone. Once command returns validated Submit, do not check whether closed page is still loaded.
-
-After Submit, wait for Bash call to exit. Read stdout and exit code before editing. Apply notes only after exit `0`. Start next review after current command exits and edits are saved.
-
-If review runs through `interactive_shell`, retain its session ID and query until process exits; then read output and exit code. Running status does not confirm submission. For timeouts or interruption, pass `--output PATH` and use recovery steps below.
+Read exit code and result before editing. Apply notes only after confirmed submission. Start next review after current command exits and edits are saved.
 
 Read exit code and output:
 
 - Exit `0`: submitted. In plain mode, empty output means no notes. With `--approve-plan` or `--notes`, read JSON as described in relevant section. Answer question annotations in chat and treat other annotations as requested edits.
 - Exit `2`: user cancelled. Stop; cancellation is not approval. Do not edit, publish, or commit based on that review.
 - Exit `1`: report error details. Do not treat failed or missing results as approval.
-- Exit `130`: interrupted. If review was started with `--output PATH`, check that file. For `pending PAGE_ID`, run `python3 ~/.pi/agent/skills/webrev/scripts/webrev.py result PAGE_ID`. If result is missing, do not report review as clean.
+- Timeout, Bash abort, or signal (including exit `130` or `143`): read `--output PATH`. For `pending PAGE_ID`, run `python3 ~/.pi/agent/skills/webrev/scripts/webrev.py result PAGE_ID`. Accept recovered submission only from recorded final output or `result` with exit `0`. Apply usual path, digest, note and reply checks to recovered results. Missing, pending, failed or dismissed results do not authorize edits or implementation.
 
 ## Requirements and recovery
 
@@ -64,7 +58,7 @@ Close any existing HTML page or program overlay in session slot before review. W
 
 Markdown images may load from linked URLs, including network URLs. No-network guarantee applies only to `--render`.
 
-Pass unique, fresh `--output PATH` when recovery matters. If waiter is killed, page HTML can remain under `$TMPDIR/webrev`; cleanup is not automatic. Agterm retains only 32 finished page outcomes. Completed `--output` files remain available after outcome history expires.
+Pass unique, fresh `--output PATH` when recovery matters. If waiter is killed, private page HTML can remain under `$TMPDIR/webrev-*` for overlay reloads. Agterm retains only 32 finished page outcomes. Completed `--output` files remain available after outcome history expires.
 
 In shared agterm sessions, page may open on another peer. If page is missing, check peer. Taking lead back may reload page and lose unsent notes; submit saved notes first.
 
@@ -78,7 +72,7 @@ python3 ~/.pi/agent/skills/webrev/scripts/webrev.py review "/ABSOLUTE/PAGE.html"
 
 Scripts do not run and preview makes no network requests. Remote images, fonts, stylesheets and frames do not load; inline CSS and `data:` images and fonts work. Text cannot be selected, links are not followed, hover effects are absent, and `<details>` elements are open. Preview removes tags that could trigger loading or redirects, including `base`, `model`, meta refresh and link hints. It also removes those tags when shown as source text. Embedded `srcdoc` frames appear empty. If dangerous tags remain after sanitization, review exits before opening page.
 
-Notes attach to innermost clicked elements and cover their source lines. Cards attach to most specific visible elements on those lines. File-level notes and cards scroll with page content. Jumping to either returns preview to top. Use `s` or Hide notes to hide notes and cards. `--fit` is not supported with `--render`.
+Notes attach to innermost clicked elements and cover their source lines. Cards attach to most specific visible elements on those lines. Element boxes show one line per note or card until click, focus, or jump opens them. If content was hidden, first click only expands its box. Open editors stay expanded. File-level notes and cards scroll with page content. Jumping to either returns preview to top. Use `s` or Hide notes to hide notes and cards. `--fit` is not supported with `--render`.
 
 ## Keyboard controls
 
@@ -87,7 +81,7 @@ Shortcuts work in outer review page when no editor is open and Contents search i
 - `j`/`↓` and `k`/`↑`: move current block or element. `PageDown`/`PageUp`: scroll by page. `Home`/`End`: jump to first or last item. In rendered preview, `Space`/`Shift+Space` also scroll by page.
 - `Enter`/`a`: edit note on current item. `f`/`A`: edit file note. `t`: open Contents. `m`: open note list. `i`: open card inbox. `u`: jump to next unanswered question. `n`/`p`: move to next or previous note.
 - `s` hides or shows notes and cards in source review; in rendered preview, it hides or shows floating annotations.
-- `q` or Submit submits immediately when no questions remain unanswered. `Esc` or `Q` cancels; saved notes or replies require second confirmation. `⌘↵` submits when no notes or replies exist; with saved notes or replies, press twice within 3 seconds.
+- In ordinary review, `q` or Submit submits immediately when no questions remain unanswered. `⌘↵` submits when no notes or replies exist; with saved notes or replies, press twice within 3 seconds. In plan review, activate `Approve plan` or `Submit feedback` directly; global Submit shortcuts do not apply. `Esc` or `Q` cancels; saved notes or replies require second confirmation.
 - Inside editor, `⌘↵` or `Ctrl+Enter` saves; `Esc` cancels editing. Buttons offer Save, Cancel, and Delete for saved notes.
 - Click card text or press Enter on focused card to open reply editor. Click existing reply to edit. `Space` chooses focused option; Enter opens reply editor for focused option. Multi-choice questions use checkboxes.
 - With Contents open, `↑`/`↓` moves selection, Enter jumps, Esc closes, and `Ctrl+n`/`Ctrl+p` moves selection.

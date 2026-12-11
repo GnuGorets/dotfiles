@@ -112,9 +112,17 @@ const updateCount = () => {
   const el = document.getElementById("count");
   el.querySelector(".n").textContent = c;
   el.disabled = c === 0;
+  updateSubmit();
 };
 const updateAgentCount = () => {
-  document.querySelector("#inbox-btn .n").textContent = unanswered().length;
+  const open = unanswered();
+  document.querySelector("#inbox-btn .n").textContent = open.length;
+  if (refused) {
+    const missing = new Set(open.map((n) => n.id));
+    for (const [id, card] of cardOf)
+      card.classList.toggle("missing", missing.has(id));
+  }
+  updateSubmit(open.length);
 };
 
 const closeEditor = () => {
@@ -213,10 +221,6 @@ const buildCard = (n) => {
     else answers.delete(n.id);
     disarmSubmit();
     disarmCancel();
-    card.classList.toggle(
-      "missing",
-      card.classList.contains("missing") && !hasAnswer(n),
-    );
     cardAnswered(n);
     saveAnswers();
     updateAgentCount();
@@ -444,14 +448,25 @@ const submitValue = () =>
 
 const submitBtn = document.getElementById("submit-btn");
 const submitLabel = submitBtn.innerHTML;
-let blocked = null;
+const planApproval = Boolean(data.plan_sha256);
+let refused = false;
+const updateSubmit = (count = unanswered().length) => {
+  submitBtn.classList.toggle("has-unanswered", count > 0);
+  if (submitArmed) return;
+  if (planApproval)
+    submitBtn.textContent = notes.size ? "Submit feedback" : "Approve plan";
+  else submitBtn.innerHTML = submitLabel;
+  if (count) {
+    const badge = document.createElement("span");
+    badge.className = "unanswered-count";
+    badge.textContent = String(count);
+    badge.setAttribute("aria-label", `${count} unanswered`);
+    submitBtn.append(badge);
+  }
+};
 const refuseSubmit = (open) => {
-  for (const n of open) cardOf.get(n.id).classList.add("missing");
-  clearTimeout(blocked);
-  submitBtn.textContent = open.length + " unanswered";
-  blocked = setTimeout(() => {
-    submitBtn.innerHTML = submitLabel;
-  }, 3000);
+  refused = true;
+  updateAgentCount();
   const first = cardOf.get(open[0].id);
   reveal(first, "center");
   const choice = first.querySelector("input");
@@ -461,7 +476,10 @@ const refuseSubmit = (open) => {
 // the rendered page disables Submit until its saved notes and cards are in, or an early press would submit without them
 const submit = () => {
   if (submitBtn.disabled) return;
-  if (editing) editing.commit();
+  if (editing) {
+    editing.commit();
+    if (planApproval) return;
+  }
   const open = unanswered();
   if (open.length) {
     refuseSubmit(open);
@@ -480,10 +498,10 @@ const disarmSubmit = () => {
   if (!submitArmed) return;
   clearTimeout(submitArmed);
   submitArmed = null;
-  submitBtn.innerHTML = submitLabel;
+  updateSubmit();
 };
 const keySubmit = () => {
-  if (submitBtn.disabled) return;
+  if (planApproval || submitBtn.disabled) return;
   disarmCancel();
   if (unanswered().length) {
     disarmSubmit();
@@ -495,7 +513,6 @@ const keySubmit = () => {
     submit();
     return;
   }
-  clearTimeout(blocked);
   submitBtn.textContent = "Press ⌘↵ again";
   submitArmed = setTimeout(disarmSubmit, 3000);
 };
@@ -522,8 +539,7 @@ const cancel = () => {
     cancelArmed = setTimeout(disarmCancel, 3000);
     return;
   }
-  clearSaved();
-  agterm.request("session.overlay.close", {}).catch(showError);
+  agterm.request("session.overlay.close", {}).then(clearSaved).catch(showError);
 };
 
 // one popup serves the heading list, the note list and the inbox; a source supplies {label, text, level, go} items,
@@ -705,6 +721,11 @@ const tocKeys = (ev) => {
 // the submit chord and the keys of a card or an unfocused open editor; true when the page must not act on the key itself
 const noteKeyDown = (ev) => {
   const inCard = ev.target.closest && ev.target.closest(".agent-note");
+  if (
+    !editing && !ev.metaKey && !ev.ctrlKey && !ev.altKey &&
+    (ev.key === "Enter" || ev.key === " ") &&
+    ev.target.closest?.("button, input, select, textarea, a[href]")
+  ) return true;
   // a focused choice or card text keeps Space, Enter, the arrows and Tab; a plain letter or a page key is a page shortcut
   const shortcut =
     !editing &&

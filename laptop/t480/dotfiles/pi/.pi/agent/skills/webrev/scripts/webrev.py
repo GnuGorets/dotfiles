@@ -816,7 +816,7 @@ def write_backup(path: Path, state: str, text: str) -> None:
 
 def session_node(value: object, session: str) -> dict[str, object] | None:
     if isinstance(value, dict):
-        if value.get("id") == session and "status" in value:
+        if value.get("id") == session:
             return value
         value = list(value.values())
     if isinstance(value, list):
@@ -826,17 +826,19 @@ def session_node(value: object, session: str) -> dict[str, object] | None:
     return None
 
 
-def active_since(session: str, pane: str) -> object:
-    """Return when this pane's active mark was last written, or None when the session shows anything else."""
+def read_session(session: str) -> dict[str, object]:
     window = os.environ.get("AGTERM_WINDOW_ID")
     try:
         tree = json.loads(
             agtermctl("tree", "--json", *(["--window", window] if window else [])).stdout
         )
     except json.JSONDecodeError:
-        return None
-    node = session_node(tree, session)
-    if not node or node["status"] != "active":
+        return {}
+    return session_node(tree, session) or {}
+
+
+def active_since(node: dict[str, object], pane: str) -> object:
+    if node.get("status") != "active":
         return None
     role = pane if pane in PANES else "left"
     if token := os.environ.get("AGTERM_PANE_ID"):
@@ -873,7 +875,16 @@ def wait_outcome(page_id: str, session: str, pane: str) -> tuple[str, str]:
             # a working one rewrites the mark, which moves its time
             if state == "pending" and (now := time.monotonic()) >= look_at:
                 look_at = now + MARK_POLL_SECONDS
-                mark = active_since(session, pane)
+                node = read_session(session)
+                overlays = node.get("htmlOverlays")
+                if isinstance(overlays, list) and any(
+                    isinstance(page, dict)
+                    and (page.get("pageID") or page.get("id")) == page_id
+                    and page.get("state") == "failed"
+                    for page in overlays
+                ):
+                    return "failed", f"page {page_id} failed to load"
+                mark = active_since(node, pane)
                 if mark != seen:
                     seen, seen_at = mark, now
                 if mark is not None and now - seen_at >= MARK_STILL_SECONDS:
@@ -894,13 +905,18 @@ def review(file: Path, opts: ReviewOptions) -> int:
             file=sys.stderr,
         )
         return 1
-    workdir = Path(tempfile.gettempdir()) / "webrev"
-    workdir.mkdir(exist_ok=True)
-    page_file = workdir / f"{uuid.uuid4().hex}.html"
-    if opts.render:
-        render_html(file, page_file, opts.title, opts.notes)
-    else:
-        render(file, page_file, opts.title, opts.notes, approve_plan=opts.approve_plan)
+    workdir = Path(tempfile.mkdtemp(prefix="webrev-"))
+    page_file = workdir / "review.html"
+    try:
+        if opts.render:
+            render_html(file, page_file, opts.title, opts.notes)
+        else:
+            render(file, page_file, opts.title, opts.notes, approve_plan=opts.approve_plan)
+        fit = fit_size(file.read_text(encoding="utf-8")) if opts.fit and not opts.pane else None
+    except BaseException:
+        page_file.unlink(missing_ok=True)
+        workdir.rmdir()
+        raise
     cmd = [
         "session",
         "overlay",
@@ -914,18 +930,17 @@ def review(file: Path, opts: ReviewOptions) -> int:
         "--json",
     ]
     # agterm refuses --size-percent with --pane, a pane overlay is always full; it takes points only with a percent
-    points = bool(opts.fit and not opts.pane)
     if opts.pane:
         cmd += ["--pane", opts.pane]
-    elif points:
-        width, height = fit_size(file.read_text(encoding="utf-8"))
+    elif fit:
+        width, height = fit
         cmd += ["--size-percent", "95", "--width", str(width), "--height", str(height)]
     else:
         cmd += ["--size-percent", str(opts.size)]
     res = agtermctl(*cmd)
     # agterm before 0.40.0 refuses point sizes for a session shown on another Mac; the page falls back to 95%
-    if res.returncode != 0 and points and failure_text(res).startswith(POINTS_REFUSED):
-        points = False
+    if res.returncode != 0 and fit and failure_text(res).startswith(POINTS_REFUSED):
+        fit = None
         del cmd[cmd.index("--width") : cmd.index("--height") + 2]
         res = agtermctl(*cmd)
     if res.returncode != 0:
@@ -934,21 +949,23 @@ def review(file: Path, opts: ReviewOptions) -> int:
             file=sys.stderr,
         )
         page_file.unlink(missing_ok=True)
+        workdir.rmdir()
         return 1
     page_id = json.loads(res.stdout)["result"]["pageID"]
     print(f"webrev: page {page_id}", file=sys.stderr, flush=True)
-    if points:
-        zoom_fit(page_id, session, width, height)
     if opts.output:
         write_backup(opts.output, "pending", page_id)
+    if fit:
+        zoom_fit(page_id, session, *fit)
     state, text = wait_outcome(
         page_id, session, opts.pane or os.environ.get("AGTERM_PANE", "")
     )
     # the file backs theme reloads while the page is up, so a killed waiter or a failed read leaves it
-    if state in ("submitted", "dismissed"):
+    if state in ("submitted", "dismissed", "failed"):
         page_file.unlink(missing_ok=True)
+        workdir.rmdir()
         if opts.output:
-            write_backup(opts.output, state, "" if state == "dismissed" else text)
+            write_backup(opts.output, state, text if state == "submitted" else "")
     return exit_for(state, text)
 
 

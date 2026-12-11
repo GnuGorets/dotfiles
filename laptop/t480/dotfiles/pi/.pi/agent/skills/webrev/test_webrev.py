@@ -1,5 +1,7 @@
 """Regression checks for webrev.py."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import importlib.util
@@ -36,6 +38,22 @@ def done(rc: int = 0, out: str = "", err: str = "") -> subprocess.CompletedProce
 
 def doc_data(page: str) -> dict:
     return json.loads(page.split('id="doc-data">', 1)[1].split("</script>", 1)[0])
+
+
+def browser_check(out: Path, script: str, size: str = "900,700") -> str | None:
+    with out.open("a", encoding="utf-8") as page:
+        page.write(script)
+    result = subprocess.run(
+        [
+            shutil.which("chromium"), "--headless", "--no-first-run",
+            "--disable-background-networking", "--no-proxy-server",
+            "--dump-dom", "--virtual-time-budget=3000", f"--window-size={size}",
+            f"--user-data-dir={out.with_suffix('.profile')}", out.as_uri(),
+        ],
+        capture_output=True, text=True, check=True, timeout=20,
+    )
+    match = re.search(r'<body\b[^>]*\bdata-preview-check="([^"]+)"', result.stdout)
+    return match.group(1) if match else None
 
 
 class TestPage(unittest.TestCase):
@@ -320,6 +338,37 @@ class TestOutcome(unittest.TestCase):
                 self.assertEqual(set(blocked), {blocked[0]})
                 self.assertIn(("tree", "--json", "--window", "W1"), calls)
 
+    def test_wait_outcome_ignores_other_page_failure_and_stops_for_its_own(self) -> None:
+        now = 0.0
+        tree_polls = 0
+
+        def ctl(*args: str) -> subprocess.CompletedProcess[str]:
+            nonlocal tree_polls
+            if args[0] == "tree":
+                tree_polls += 1
+                return done(0, json.dumps({"sessions": [{
+                    "id": "S", "htmlOverlays": [
+                        {"id": "other", "state": "failed"},
+                        {"id": "id", "state": "failed" if tree_polls == 2 else "opening"},
+                    ],
+                }]}))
+            if args[1] == "overlay":
+                return done(1, '{"pageID":"id","outcome":"pending"}')
+            return done()
+
+        def sleep(delay: float) -> None:
+            nonlocal now
+            now += delay
+            self.assertLess(now, 3 * webrev.MARK_POLL_SECONDS)
+
+        with (
+            mock.patch.object(webrev, "agtermctl", side_effect=ctl),
+            mock.patch.object(webrev.time, "monotonic", side_effect=lambda: now),
+            mock.patch.object(webrev.time, "sleep", side_effect=sleep),
+        ):
+            self.assertEqual(webrev.wait_outcome("id", "S", ""), ("failed", "page id failed to load"))
+        self.assertEqual(tree_polls, 2)
+
     def test_wait_outcome_restores_on_interrupt(self) -> None:
         with (
             mock.patch.dict(os.environ, {}, clear=True),
@@ -601,6 +650,7 @@ class TestReview(unittest.TestCase):
             (("submitted", "## a.md:1 ( )\nx\n"), "## a.md:1 ( )\nx\n"),
             (("submitted", ""), ""),
             (("dismissed", ""), "dismissed\n"),
+            (("failed", "page P failed to load"), "failed\n"),
             (("error", "boom"), "pending P\n"),
         )
         with tempfile.TemporaryDirectory() as d:
@@ -619,7 +669,8 @@ class TestReview(unittest.TestCase):
 
                 with (
                     mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S"}),
-                    mock.patch.object(webrev, "agtermctl", return_value=opened),
+                    mock.patch.object(webrev.tempfile, "tempdir", d),
+                    mock.patch.object(webrev, "agtermctl", return_value=opened) as ctl,
                     mock.patch.object(webrev, "wait_outcome", side_effect=wait),
                     mock.patch("sys.stdout"),
                     mock.patch("sys.stderr"),
@@ -627,6 +678,13 @@ class TestReview(unittest.TestCase):
                     webrev.review(doc, ReviewOptions(output=out))
                 self.assertEqual(seen, ["pending P\n"], outcome)
                 self.assertEqual(out.read_text(), want, outcome)
+                cmd = ctl.call_args.args
+                html = Path(cmd[cmd.index("--html") + 1])
+                retained = outcome[0] == "error"
+                self.assertEqual(html.exists(), retained)
+                self.assertEqual(html.parent.exists(), retained)
+                if retained:
+                    self.assertEqual(html.parent.stat().st_mode & 0o777, 0o700)
 
     def test_main_usage_errors_exit_1(self) -> None:
         for argv in (
@@ -887,7 +945,7 @@ class TestNotes(unittest.TestCase):
             self.assertEqual(data["path"], "plan.md")
             self.assertEqual(data["plan_path"], str(source.resolve()))
             self.assertEqual(data["plan_sha256"], digest)
-            self.assertIn('id="approval-notice" hidden>Edits require review before implementation.</span>', page)
+            self.assertIn('id="approval-notice" hidden>Approval starts implementation.', page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js needed for shared.js regression test")
     def test_submit_serializes_plan_approval(self) -> None:
@@ -967,6 +1025,75 @@ assert.deepStrictEqual(JSON.parse(regularCard), {
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("chromium"), "Chromium needed for approval checks")
+    def test_plan_submission_requires_explicit_action_and_missing_answers_block(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            plan, out, cards = (root / name for name in ("plan.md", "review.html", "cards.json"))
+            plan.write_text("# Plan\n\nScope", encoding="utf-8")
+            cards.write_text(json.dumps([{
+                "kind": "question", "text": "Keep scope?", "lines": "3",
+                "options": [{"label": "Yes", "recommended": True}],
+            }]), encoding="utf-8")
+            script = """<script>
+const find = (sel) => document.querySelector(sel);
+const check = (ok, reason) => { if (!ok) throw Error(reason); };
+const sent = [];
+window.agterm = { request: (name, arg) => { sent.push([name, arg]); return Promise.resolve(); } };
+const key = (target, key, extra = {}) => target.dispatchEvent(new KeyboardEvent('keydown', {
+  key, bubbles: true, cancelable: true, ...extra,
+}));
+const submit = find('#submit-btn');
+const card = find('[data-agent="A1"]');
+const choice = card.querySelector('input');
+const badge = () => submit.querySelector('.unanswered-count')?.textContent;
+try {
+  check(!find('#approval-notice').hidden && badge() === '1', 'notice and initial count');
+  check(!choice.checked, 'recommendation seeded an answer');
+  check(submit.getBoundingClientRect().right <= document.documentElement.clientWidth, 'narrow toolbar');
+  submit.click();
+  check(card.classList.contains('missing') && document.activeElement === choice && !sent.length, 'refuse and focus');
+  choice.click();
+  check(!badge() && !card.classList.contains('missing'), 'answer clears refusal');
+  choice.click();
+  check(badge() === '1' && card.classList.contains('missing'), 'undo restores refusal');
+  find('#file-btn').click();
+  find('.editor textarea').value = 'Change scope';
+  find('.editor [data-act="save"]').click();
+  check(submit.textContent.startsWith('Submit feedback'), 'feedback label');
+  submit.click();
+  check(!sent.length, 'file note bypassed unanswered question');
+  choice.click();
+  submit.click();
+  const feedback = JSON.parse(sent.pop()[1].args.value);
+  check(feedback.notes.length === 1 && feedback.replies.length === 1, 'feedback result');
+  find('#file-btn').click();
+  find('.editor [data-act="delete"]').click();
+  check(submit.textContent === 'Approve plan', 'approval label');
+  key(document, 'j');
+  key(document, 'q');
+  key(document, 'Enter', {metaKey: true});
+  check(!sent.length, 'global shortcut approved plan');
+  submit.focus();
+  check(key(submit, 'Enter') && key(submit, ' ') && !find('.editor'), 'native button keys');
+  submit.click();
+  const [name, args] = sent.pop();
+  const result = JSON.parse(args.args.value);
+  const data = JSON.parse(find('#doc-data').textContent);
+  check(name === 'session.overlay.submit' && result.approve_plan && !result.notes.length &&
+    result.path === data.plan_path && result.plan_sha256 === data.plan_sha256 &&
+    result.replies[0].picks[0] === 'Yes', 'explicit approval result');
+  document.body.dataset.previewCheck = 'passed';
+} catch (error) {
+  document.body.dataset.previewCheck = error.message;
+}
+</script>"""
+            for style in ("", "terminal"):
+                with self.subTest(style=style), mock.patch.dict(os.environ, {"WEBREV_STYLE": style}):
+                    out = out.with_name(f"review-{style or 'default'}.html")
+                    webrev.render(plan, out, notes=cards, approve_plan=True)
+                    self.assertEqual(browser_check(out, script, "530,700"), "passed")
 
     def test_render_with_notes(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -1530,19 +1657,49 @@ frame.addEventListener('load', () => {
   }
 });
 </script>"""
-            with out.open("a", encoding="utf-8") as page:
-                page.write(script)
-            result = subprocess.run(
-                [
-                    shutil.which("chromium"), "--headless", "--no-first-run",
-                    "--disable-background-networking", "--no-proxy-server",
-                    "--dump-dom", "--virtual-time-budget=3000", "--window-size=900,700",
-                    f"--user-data-dir={root / 'profile'}", out.as_uri(),
-                ],
-                capture_output=True, text=True, check=True, timeout=20,
-            )
-        match = re.search(r'<body\b[^>]*\bdata-preview-check="([^"]+)"', result.stdout)
-        self.assertEqual(match.group(1) if match else None, "passed")
+            self.assertEqual(browser_check(out, script), "passed")
+
+    @unittest.skipUnless(shutil.which("chromium"), "Chromium needed for preview checks")
+    def test_rendered_element_cards_expand_without_opening_editor(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            file, out, cards = (root / name for name in ("page.html", "review.html", "cards.json"))
+            file.write_text("<p>First</p>\n<p>Second</p>", encoding="utf-8")
+            cards.write_text(json.dumps([
+                {"kind": "question", "text": "First", "lines": "1", "options": [{"label": "Yes"}]},
+                {"kind": "question", "text": "Second", "lines": "2", "options": [{"label": "Yes"}]},
+                {"kind": "question", "text": "File", "lines": None, "options": [{"label": "Yes"}]},
+            ]), encoding="utf-8")
+            webrev.render_html(file, out, notes=cards)
+            script = """<script>
+const find = (sel) => document.querySelector(sel);
+find('#frame').addEventListener('load', () => {
+  const check = (ok, reason) => { if (!ok) throw Error(reason); };
+  const first = find('[data-agent="A1"] .an-text');
+  const second = find('[data-agent="A2"] .an-text');
+  const opts = (text) => getComputedStyle(text.parentElement.querySelector('.an-opts')).display;
+  try {
+    check(opts(first) === 'none' && opts(second) === 'none', 'element cards not collapsed');
+    check(opts(find('#file-slot .an-text')) !== 'none', 'file card collapsed');
+    first.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0}));
+    first.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
+    check(opts(first) !== 'none' && !find('.editor'), 'first click should only expand card');
+    first.click();
+    check(find('.editor'), 'expanded card did not open editor');
+    second.focus();
+    check(opts(first) !== 'none' && opts(second) !== 'none', 'focused card or open editor collapsed');
+    find('.editor [data-act="cancel"]').click();
+    check(opts(first) === 'none', 'closed editor kept card expanded');
+    find('#submit-btn').click();
+    check(opts(first) !== 'none' && document.activeElement.closest('[data-agent="A1"]'),
+      'jump did not expand first question');
+    document.body.dataset.previewCheck = 'passed';
+  } catch (error) {
+    document.body.dataset.previewCheck = error.message;
+  }
+});
+</script>"""
+            self.assertEqual(browser_check(out, script), "passed")
 
     def test_removed_hints_preserve_note_source_lines(self) -> None:
         source = '<!doctype html>\n<base\n href="https://example.test/">\n<p>target</p>\n'

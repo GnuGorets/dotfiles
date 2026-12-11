@@ -84,6 +84,18 @@ header .spacer {
   color: var(--muted);
   font-size: 11px;
 }
+#submit-btn.has-unanswered {
+  background: color-mix(in srgb, var(--fg) 9%, var(--bar));
+  color: var(--fg);
+}
+#submit-btn.has-unanswered .key {
+  color: var(--muted);
+}
+.unanswered-count {
+  margin-inline-start: 6px;
+  font-weight: bold;
+  color: var(--bad);
+}
 button {
   height: 26px;
   padding: 0 10px;
@@ -805,7 +817,24 @@ tr.slot > td {
     display: none;
   }
   [data-style="terminal"] header:has(#inbox-btn:not([hidden])) button {
-    padding: 0 0.75ch;
+    padding: 0 0.6ch;
+  }
+}
+@media (max-width: 620px) {
+  header .key {
+    display: none;
+  }
+  header button {
+    padding: 0 5px;
+  }
+  [data-plan-approval] header {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 2px 5px;
+    padding-block: 3px;
+  }
+  #approval-notice {
+    flex-basis: 100%;
   }
 }
 [data-style="terminal"] {
