@@ -324,7 +324,6 @@ libmakepkg-dropins
 libmanette
 libmatio
 libmaxminddb
-libmbim
 libmd
 libmicrohttpd
 libmm-glib
@@ -368,8 +367,6 @@ libpng
 libproxy
 libpsl
 libpulse
-libqmi
-libqrtr-glib
 libquadmath
 libraqm
 libraw
