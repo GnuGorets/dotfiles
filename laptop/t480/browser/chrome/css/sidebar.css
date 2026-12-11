@@ -21,7 +21,6 @@
   z-index: 1000 !important;
   position: relative !important;
   margin-top: 0px !important;
-  margin-inline-start: -6px !important;
   border-right: none;
   transition: all 200ms !important;
 
@@ -34,7 +33,6 @@
   transition-delay: 0.3s;
   transition-timing-function: ease-in;
 }
-
 
 #sidebar-box[sidebarcommand="_3c078156-979c-498b-8990-85f7987dd929_-sidebar-action"]:hover,
 #sidebar-box[sidebarcommand="_3c078156-979c-498b-8990-85f7987dd929_-sidebar-action"]

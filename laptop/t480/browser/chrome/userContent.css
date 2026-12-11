@@ -1,0 +1,9 @@
+@-moz-document url("moz-extension://7bc3d608-e5ff-4863-b769-cf56535fcc0c/sidebar/sidebar.html") {
+  @media (max-width: 50px) {
+    .TabsPanel > :not(.PinnedTabsBar),
+    .NavigationBar,
+    .BottomBar {
+      visibility: hidden !important;
+    }
+  }
+}
