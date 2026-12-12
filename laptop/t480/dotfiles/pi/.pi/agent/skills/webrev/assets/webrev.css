@@ -77,6 +77,9 @@ header .path .dir {
 header .spacer {
   flex: 1;
 }
+.header-actions {
+  display: contents;
+}
 #error {
   color: var(--bad);
 }
@@ -801,6 +804,46 @@ tr.slot > td {
 [data-style="terminal"] button .key {
   margin-left: 1ch;
 }
+[data-plan-approval] {
+  scroll-padding-top: calc(var(--plan-toolbar-height, 44px) + 8px);
+}
+[data-plan-approval] header {
+  flex-wrap: wrap;
+  height: auto;
+  row-gap: 2px;
+  padding-block: 3px;
+}
+[data-plan-approval] header .path {
+  flex: 1 1 0;
+}
+[data-plan-approval] header .spacer,
+[data-plan-approval] #error:empty {
+  display: none;
+}
+[data-plan-approval] #error {
+  overflow-wrap: anywhere;
+}
+[data-plan-approval] .header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: inherit;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+}
+[data-plan-approval] #approval-notice {
+  flex: 0 0 100%;
+  min-inline-size: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+[data-style="terminal"][data-plan-approval] {
+  scroll-padding-top: 8px;
+  scroll-padding-bottom: calc(var(--plan-toolbar-height, 44px) + 8px);
+}
+[data-style="terminal"][data-plan-approval] body {
+  padding-bottom: var(--plan-toolbar-height, 44px);
+}
 /* a narrow header needs the room for Submit, and the s key still works */
 @media (max-width: 860px) {
   header:has(#inbox-btn:not([hidden])) :is(#notes-btn, #float-btn) {
@@ -827,21 +870,12 @@ tr.slot > td {
   header button {
     padding: 0 5px;
   }
-  [data-plan-approval] header {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 2px 5px;
-    padding-block: 3px;
-  }
-  #approval-notice {
-    flex-basis: 100%;
-  }
 }
 [data-style="terminal"] {
   --rail: calc(var(--digits, 3) * 7.2px + 28px);
 }
 [data-style="terminal"] #sheet {
-  min-height: calc(100vh - 22px);
+  min-height: calc(100vh - var(--plan-toolbar-height, 22px));
 }
 [data-style="terminal"] .toc-panel {
   top: 15vh;

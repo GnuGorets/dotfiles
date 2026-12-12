@@ -12,27 +12,29 @@
       <span class="path" id="path"></span>
       <span id="error"></span>
       <span class="spacer"></span>
-      <button type="button" id="inbox-btn" hidden>
-        Inbox <span class="n">0</span><span class="key">i</span>
-      </button>
-      <button type="button" id="count">
-        Notes <span class="n">0</span><span class="key">m</span>
-      </button>
-      <button type="button" id="notes-btn">
-        Hide notes<span class="key">s</span>
-      </button>
-      <button type="button" id="toc-btn">
-        Contents<span class="key">t</span>
-      </button>
-      <button type="button" id="file-btn">
-        File note<span class="key">f</span>
-      </button>
-      <button type="button" id="cancel-btn">
-        Cancel<span class="key">esc</span>
-      </button>
-      <button type="button" id="submit-btn" class="primary">
-        Submit<span class="key">⌘↵</span>
-      </button>
+      <div class="header-actions">
+        <button type="button" id="inbox-btn" hidden>
+          Inbox <span class="n">0</span><span class="key">i</span>
+        </button>
+        <button type="button" id="count">
+          Notes <span class="n">0</span><span class="key">m</span>
+        </button>
+        <button type="button" id="notes-btn">
+          Hide notes<span class="key">s</span>
+        </button>
+        <button type="button" id="toc-btn">
+          Contents<span class="key">t</span>
+        </button>
+        <button type="button" id="file-btn">
+          File note<span class="key">f</span>
+        </button>
+        <button type="button" id="cancel-btn">
+          Cancel<span class="key">esc</span>
+        </button>
+        <button type="button" id="submit-btn" class="primary">
+          Submit<span class="key">⌘↵</span>
+        </button>
+      </div>
       <span id="approval-notice" hidden></span>
     </header>
     <div id="toc" hidden>
@@ -73,12 +75,12 @@
           document
             .getElementById("submit-btn")
             .setAttribute("aria-describedby", "approval-notice");
-          if (data.style === "terminal") {
-            const header = document.querySelector("header");
-            new ResizeObserver(() => {
-              document.body.style.paddingBottom = `${header.offsetHeight}px`;
-            }).observe(header);
-          }
+          const header = document.querySelector("header");
+          new ResizeObserver(() => {
+            document.documentElement.style.setProperty(
+              "--plan-toolbar-height", `${header.offsetHeight}px`,
+            );
+          }).observe(header);
         }
         const srcLines = data.source.split("\n");
         document.documentElement.style.setProperty(

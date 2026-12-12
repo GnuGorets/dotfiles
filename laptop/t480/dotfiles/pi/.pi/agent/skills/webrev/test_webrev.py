@@ -1116,8 +1116,16 @@ const badge = () => submit.querySelector('.unanswered-count')?.textContent;
 const notice = find('#approval-notice');
 const label = (text, starts) => submit.textContent.startsWith(text) && notice.textContent.startsWith(starts);
 try {
-  check(!notice.hidden, 'plan notice hidden');
-  check(submit.getBoundingClientRect().right <= document.documentElement.clientWidth, 'narrow toolbar');
+  check(!notice.hidden && submit.getAttribute('aria-describedby') === notice.id, 'plan notice hidden or unlinked');
+  const header = find('header');
+  const bar = header.getBoundingClientRect();
+  const right = bar.right - parseFloat(getComputedStyle(header).paddingRight);
+  const row = notice.getBoundingClientRect();
+  const buttons = [...header.querySelectorAll('button')].filter((button) => button.getClientRects().length);
+  check(buttons.every((button) => button.getBoundingClientRect().bottom <= row.top), 'notice must sit below buttons');
+  check(Math.abs(submit.getBoundingClientRect().right - right) < 1 &&
+    Math.abs(row.right - right) < 1 && getComputedStyle(notice).textAlign === 'end', 'toolbar right alignment');
+  check(row.bottom <= bar.bottom && bar.right <= document.documentElement.clientWidth, 'toolbar overflow');
   if (card) {
     const choice = card.querySelector('input');
     check(label('Answer questions', 'Answer all') && badge() === '1', 'initial question and count');
@@ -1165,10 +1173,11 @@ try {
 </script>"""
             for style in ("", "terminal"):
                 for notes in (cards, None):
-                    with self.subTest(style=style, notes=bool(notes)), mock.patch.dict(os.environ, {"WEBREV_STYLE": style}):
-                        out = out.with_name(f"review-{style or 'default'}-{bool(notes)}.html")
-                        webrev.render(plan, out, notes=notes, approve_plan=True)
-                        self.assertEqual(browser_check(out, script, "530,700"), "passed")
+                    for size in ("530,700", "1280,700"):
+                        with self.subTest(style=style, notes=bool(notes), size=size), mock.patch.dict(os.environ, {"WEBREV_STYLE": style}):
+                            out = out.with_name(f"review-{style or 'default'}-{bool(notes)}-{size}.html")
+                            webrev.render(plan, out, notes=notes, approve_plan=True)
+                            self.assertEqual(browser_check(out, script, size), "passed")
 
     def test_render_with_notes(self) -> None:
         with tempfile.TemporaryDirectory() as d:
