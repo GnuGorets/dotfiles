@@ -18,9 +18,10 @@ zstyle ':omz:update' mode disabled
 if [ -e ~/.zsh_aliases.zsh ]; then
   . ~/.zsh_aliases.zsh
 fi
-if [ -d /usr/share/fzf ]; then
-. /usr/share/fzf/key-bindings.zsh
-. /usr/share/fzf/completion.zsh
+# fzf widgets require terminal input.
+if [[ -t 0 && -d /usr/share/fzf ]]; then
+    . /usr/share/fzf/key-bindings.zsh
+    . /usr/share/fzf/completion.zsh
 fi
 
 # >>> agterm agent-status >>>

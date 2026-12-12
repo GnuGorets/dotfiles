@@ -1,8 +1,13 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "shellPath": "~/.pi/agent/bin/pi-zsh",
+  "lastChangelogVersion": "1.10.0",
   "theme": "hackerman",
-  "defaultProvider": "openai-codex",
+  "defaultProvider": "openai-codex-2",
   "defaultModel": "gpt-6-luna",
+  "enabledModels": [
+    "*/gpt-6-luna",
+    "*/gpt-6.[2-9]*-[!at]*"
+  ],
   "defaultThinkingLevel": "medium",
   "collapseChangelog": true,
   "quietStartup": true,
