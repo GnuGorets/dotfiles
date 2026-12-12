@@ -25,6 +25,7 @@ import math
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -897,6 +898,52 @@ def wait_outcome(page_id: str, session: str, pane: str) -> tuple[str, str]:
         agtermctl("session", "status", "idle", *target)
 
 
+def require_private_dir(path: Path) -> None:
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PermissionError(f"not a private directory: {path}")
+
+
+def review_root() -> Path:
+    return Path(tempfile.gettempdir()) / f"webrev-{os.geteuid()}"
+
+
+def page_registration(root: Path, page_id: str) -> Path:
+    socket = os.environ.get("AGTERM_SOCKET") or ""
+    key = hashlib.sha256(f"{socket}\0{page_id.casefold()}".encode()).hexdigest()
+    return root / f"page-{key}"
+
+
+def purge_review(workdir: Path, registration: Path | None = None) -> None:
+    try:
+        try:
+            require_private_dir(workdir)
+            (workdir / "review.html").unlink(missing_ok=True)
+            workdir.rmdir()
+        except FileNotFoundError:
+            pass
+        if registration is not None:
+            registration.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"webrev: preview cleanup failed: {exc}", file=sys.stderr)
+
+
+def cleanup_result(page_id: str) -> None:
+    try:
+        root = review_root()
+        require_private_dir(root)
+        registration = page_registration(root, page_id)
+        name = os.readlink(registration)
+        # Read only the basename. Never resolve or follow the registration link.
+        if not re.fullmatch(r"review-[a-z0-9_]+", name):
+            raise ValueError("invalid preview registration")
+        purge_review(root / name, registration)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        print(f"webrev: preview cleanup failed: {exc}", file=sys.stderr)
+
+
 def review(file: Path, opts: ReviewOptions) -> int:
     session = os.environ.get("AGTERM_SESSION_ID")
     if not session:
@@ -905,7 +952,10 @@ def review(file: Path, opts: ReviewOptions) -> int:
             file=sys.stderr,
         )
         return 1
-    workdir = Path(tempfile.mkdtemp(prefix="webrev-"))
+    root = review_root()
+    root.mkdir(mode=0o700, exist_ok=True)
+    require_private_dir(root)
+    workdir = Path(tempfile.mkdtemp(prefix="review-", dir=root))
     page_file = workdir / "review.html"
     try:
         if opts.render:
@@ -914,8 +964,7 @@ def review(file: Path, opts: ReviewOptions) -> int:
             render(file, page_file, opts.title, opts.notes, approve_plan=opts.approve_plan)
         fit = fit_size(file.read_text(encoding="utf-8")) if opts.fit and not opts.pane else None
     except BaseException:
-        page_file.unlink(missing_ok=True)
-        workdir.rmdir()
+        purge_review(workdir)
         raise
     cmd = [
         "session",
@@ -948,10 +997,15 @@ def review(file: Path, opts: ReviewOptions) -> int:
             f"webrev: overlay open failed: {(res.stderr or res.stdout).strip()}",
             file=sys.stderr,
         )
-        page_file.unlink(missing_ok=True)
-        workdir.rmdir()
+        purge_review(workdir)
         return 1
     page_id = json.loads(res.stdout)["result"]["pageID"]
+    registration = page_registration(root, page_id)
+    try:
+        registration.symlink_to(workdir.name)
+    except OSError as exc:
+        print(f"webrev: preview registration failed: {exc}", file=sys.stderr)
+        registration = None
     print(f"webrev: page {page_id}", file=sys.stderr, flush=True)
     if opts.output:
         write_backup(opts.output, "pending", page_id)
@@ -962,15 +1016,19 @@ def review(file: Path, opts: ReviewOptions) -> int:
     )
     # the file backs theme reloads while the page is up, so a killed waiter or a failed read leaves it
     if state in ("submitted", "dismissed", "failed"):
-        page_file.unlink(missing_ok=True)
-        workdir.rmdir()
-        if opts.output:
-            write_backup(opts.output, state, text if state == "submitted" else "")
+        try:
+            if opts.output:
+                write_backup(opts.output, state, text if state == "submitted" else "")
+        finally:
+            purge_review(workdir, registration)
     return exit_for(state, text)
 
 
 def result(page_id: str) -> int:
-    return exit_for(*read_outcome(page_id))
+    state, text = read_outcome(page_id)
+    if state in ("submitted", "dismissed"):
+        cleanup_result(page_id)
+    return exit_for(state, text)
 
 
 def size_percent(value: str) -> int:

@@ -683,8 +683,74 @@ class TestReview(unittest.TestCase):
                 retained = outcome[0] == "error"
                 self.assertEqual(html.exists(), retained)
                 self.assertEqual(html.parent.exists(), retained)
+                self.assertEqual(webrev.page_registration(html.parent.parent, "P").is_symlink(), retained)
                 if retained:
                     self.assertEqual(html.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_result_cleans_review_after_interrupted_wait(self) -> None:
+        for terminal, code in (("submitted", 0), ("dismissed", 2)):
+            with (
+                self.subTest(terminal=terminal),
+                tempfile.TemporaryDirectory() as d,
+                mock.patch.object(webrev.tempfile, "tempdir", d),
+                mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S", "AGTERM_SOCKET": "/first"}),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+                mock.patch("sys.stderr"),
+            ):
+                base = Path(d)
+                plan, backup = base / "plan.md", base / "backup"
+                plan.write_text("# Fixture\n", encoding="utf-8")
+                response = {"pageID": "P", "outcome": terminal}
+                if terminal == "submitted":
+                    response["value"] = "confirmed"
+                opened = done(0, '{"result":{"pageID":"P"}}')
+                pending = done(1, '{"pageID":"P","outcome":"pending"}')
+                mismatch = done(code, json.dumps({**response, "pageID": "other"}))
+                finished = done(code, json.dumps(response))
+                with mock.patch.object(webrev, "agtermctl", side_effect=[opened, pending, mismatch, finished, finished, finished]):
+                    with (
+                        mock.patch.object(webrev, "wait_outcome", side_effect=KeyboardInterrupt),
+                        self.assertRaises(KeyboardInterrupt),
+                    ):
+                        webrev.review(plan, ReviewOptions(output=backup))
+                    root = webrev.review_root()
+                    registration = webrev.page_registration(root, "p")
+                    page = root / os.readlink(registration) / "review.html"
+                    self.assertEqual(backup.read_text(), "pending P\n")
+                    self.assertEqual(webrev.result("P"), 1)
+                    self.assertEqual(webrev.result("P"), 1)
+                    with mock.patch.dict(os.environ, {"AGTERM_SOCKET": "/second"}):
+                        self.assertEqual(webrev.result("p"), code)
+                    self.assertTrue(page.is_file())
+                    self.assertEqual(webrev.result("p"), code)
+                    self.assertFalse(page.parent.exists())
+                    self.assertFalse(registration.is_symlink())
+                    self.assertEqual(webrev.result("P"), code)
+                self.assertEqual(stdout.getvalue(), "confirmed" * 3 if code == 0 else "")
+                self.assertEqual(backup.read_text(), "pending P\n")
+
+    def test_result_never_purges_outside_private_root(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(webrev.tempfile, "tempdir", d),
+            mock.patch.object(webrev, "read_outcome", return_value=("dismissed", "")),
+            mock.patch("sys.stderr"),
+        ):
+            root = webrev.review_root()
+            root.mkdir(mode=0o700)
+            external = Path(d) / "external"
+            external.mkdir(mode=0o700)
+            sentinel = external / "review.html"
+            sentinel.touch()
+            registration = webrev.page_registration(root, "P")
+            registration.symlink_to(external)
+            self.assertEqual(webrev.result("P"), 2)
+            self.assertTrue(sentinel.is_file())
+            registration.unlink()
+            registration.symlink_to("review-link")
+            (root / "review-link").symlink_to(external)
+            self.assertEqual(webrev.result("P"), 2)
+            self.assertTrue(sentinel.is_file())
 
     def test_main_usage_errors_exit_1(self) -> None:
         for argv in (
@@ -945,7 +1011,7 @@ class TestNotes(unittest.TestCase):
             self.assertEqual(data["path"], "plan.md")
             self.assertEqual(data["plan_path"], str(source.resolve()))
             self.assertEqual(data["plan_sha256"], digest)
-            self.assertIn('id="approval-notice" hidden>Approval starts implementation.', page)
+            self.assertIn('id="approval-notice" hidden', page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js needed for shared.js regression test")
     def test_submit_serializes_plan_approval(self) -> None:
@@ -1046,31 +1112,39 @@ const key = (target, key, extra = {}) => target.dispatchEvent(new KeyboardEvent(
 }));
 const submit = find('#submit-btn');
 const card = find('[data-agent="A1"]');
-const choice = card.querySelector('input');
 const badge = () => submit.querySelector('.unanswered-count')?.textContent;
+const notice = find('#approval-notice');
+const label = (text, starts) => submit.textContent.startsWith(text) && notice.textContent.startsWith(starts);
 try {
-  check(!find('#approval-notice').hidden && badge() === '1', 'notice and initial count');
-  check(!choice.checked, 'recommendation seeded an answer');
+  check(!notice.hidden, 'plan notice hidden');
   check(submit.getBoundingClientRect().right <= document.documentElement.clientWidth, 'narrow toolbar');
-  submit.click();
-  check(card.classList.contains('missing') && document.activeElement === choice && !sent.length, 'refuse and focus');
-  choice.click();
-  check(!badge() && !card.classList.contains('missing'), 'answer clears refusal');
-  choice.click();
-  check(badge() === '1' && card.classList.contains('missing'), 'undo restores refusal');
-  find('#file-btn').click();
-  find('.editor textarea').value = 'Change scope';
-  find('.editor [data-act="save"]').click();
-  check(submit.textContent.startsWith('Submit feedback'), 'feedback label');
-  submit.click();
-  check(!sent.length, 'file note bypassed unanswered question');
-  choice.click();
-  submit.click();
-  const feedback = JSON.parse(sent.pop()[1].args.value);
-  check(feedback.notes.length === 1 && feedback.replies.length === 1, 'feedback result');
-  find('#file-btn').click();
-  find('.editor [data-act="delete"]').click();
-  check(submit.textContent === 'Approve plan', 'approval label');
+  if (card) {
+    const choice = card.querySelector('input');
+    check(label('Answer questions', 'Answer all') && badge() === '1', 'initial question and count');
+    check(!choice.checked, 'recommendation seeded an answer');
+    submit.click();
+    check(card.classList.contains('missing') && document.activeElement === choice && !sent.length, 'refuse and focus');
+    choice.click();
+    check(!badge() && !card.classList.contains('missing') && label('Submit decisions', 'Review again'), 'answer clears refusal');
+    choice.click();
+    check(badge() === '1' && card.classList.contains('missing') && label('Answer questions', 'Answer all'), 'undo restores refusal');
+    find('#file-btn').click();
+    find('.editor textarea').value = 'Change scope';
+    find('.editor [data-act="save"]').click();
+    check(label('Answer questions', 'Answer all'), 'questions take priority');
+    submit.click();
+    check(!sent.length, 'file note bypassed unanswered question');
+    choice.click();
+    check(label('Submit feedback', 'Feedback requires'), 'feedback label');
+    submit.click();
+    const feedback = JSON.parse(sent.pop()[1].args.value);
+    check(feedback.notes.length === 1 && feedback.replies.length === 1, 'feedback result');
+    find('#file-btn').click();
+    find('.editor [data-act="delete"]').click();
+    check(label('Submit decisions', 'Review again'), 'decisions do not approve revised plan');
+  } else {
+    check(label('Approve plan', 'Approval starts'), 'clean approval label');
+  }
   key(document, 'j');
   key(document, 'q');
   key(document, 'Enter', {metaKey: true});
@@ -1083,17 +1157,18 @@ try {
   const data = JSON.parse(find('#doc-data').textContent);
   check(name === 'session.overlay.submit' && result.approve_plan && !result.notes.length &&
     result.path === data.plan_path && result.plan_sha256 === data.plan_sha256 &&
-    result.replies[0].picks[0] === 'Yes', 'explicit approval result');
+    (card ? result.replies[0].picks[0] === 'Yes' : !result.replies.length), 'explicit plan result');
   document.body.dataset.previewCheck = 'passed';
 } catch (error) {
   document.body.dataset.previewCheck = error.message;
 }
 </script>"""
             for style in ("", "terminal"):
-                with self.subTest(style=style), mock.patch.dict(os.environ, {"WEBREV_STYLE": style}):
-                    out = out.with_name(f"review-{style or 'default'}.html")
-                    webrev.render(plan, out, notes=cards, approve_plan=True)
-                    self.assertEqual(browser_check(out, script, "530,700"), "passed")
+                for notes in (cards, None):
+                    with self.subTest(style=style, notes=bool(notes)), mock.patch.dict(os.environ, {"WEBREV_STYLE": style}):
+                        out = out.with_name(f"review-{style or 'default'}-{bool(notes)}.html")
+                        webrev.render(plan, out, notes=notes, approve_plan=True)
+                        self.assertEqual(browser_check(out, script, "530,700"), "passed")
 
     def test_render_with_notes(self) -> None:
         with tempfile.TemporaryDirectory() as d:

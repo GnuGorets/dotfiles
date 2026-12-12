@@ -58,7 +58,7 @@ Close any existing HTML page or program overlay in session slot before review. W
 
 Markdown images may load from linked URLs, including network URLs. No-network guarantee applies only to `--render`.
 
-Pass unique, fresh `--output PATH` when recovery matters. If waiter is killed, private page HTML can remain under `$TMPDIR/webrev-*` for overlay reloads. Agterm retains only 32 finished page outcomes. Completed `--output` files remain available after outcome history expires.
+Pass unique, fresh `--output PATH` when recovery matters. If waiter is killed, private page HTML remains available for overlay reloads. Run `result PAGE_ID` with unchanged `AGTERM_SOCKET` and temporary directory settings. It removes registered HTML after verified Submit or Cancel. It leaves HTML if outcome cannot be verified. Agterm retains only 32 finished page outcomes. Completed `--output` files remain available after outcome history expires.
 
 In shared agterm sessions, page may open on another peer. If page is missing, check peer. Taking lead back may reload page and lose unsent notes; submit saved notes first.
 
@@ -81,7 +81,7 @@ Shortcuts work in outer review page when no editor is open and Contents search i
 - `j`/`↓` and `k`/`↑`: move current block or element. `PageDown`/`PageUp`: scroll by page. `Home`/`End`: jump to first or last item. In rendered preview, `Space`/`Shift+Space` also scroll by page.
 - `Enter`/`a`: edit note on current item. `f`/`A`: edit file note. `t`: open Contents. `m`: open note list. `i`: open card inbox. `u`: jump to next unanswered question. `n`/`p`: move to next or previous note.
 - `s` hides or shows notes and cards in source review; in rendered preview, it hides or shows floating annotations.
-- In ordinary review, `q` or Submit submits immediately when no questions remain unanswered. `⌘↵` submits when no notes or replies exist; with saved notes or replies, press twice within 3 seconds. In plan review, activate `Approve plan` or `Submit feedback` directly; global Submit shortcuts do not apply. `Esc` or `Q` cancels; saved notes or replies require second confirmation.
+- In ordinary review, `q` or Submit submits immediately when no questions remain unanswered. `⌘↵` submits when no notes or replies exist; with saved notes or replies, press twice within 3 seconds. In plan review, activate `Approve plan`, `Submit decisions`, or `Submit feedback` directly; global Submit shortcuts do not apply. `Answer questions` jumps to first unanswered question. `Esc` or `Q` cancels; saved notes or replies require second confirmation.
 - Inside editor, `⌘↵` or `Ctrl+Enter` saves; `Esc` cancels editing. Buttons offer Save, Cancel, and Delete for saved notes.
 - Click card text or press Enter on focused card to open reply editor. Click existing reply to edit. `Space` chooses focused option; Enter opens reply editor for focused option. Multi-choice questions use checkboxes.
 - With Contents open, `↑`/`↓` moves selection, Enter jumps, Esc closes, and `Ctrl+n`/`Ctrl+p` moves selection.

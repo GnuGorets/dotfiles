@@ -449,13 +449,23 @@ const submitValue = () =>
 const submitBtn = document.getElementById("submit-btn");
 const submitLabel = submitBtn.innerHTML;
 const planApproval = Boolean(data.plan_sha256);
+const planNotice = document.getElementById("approval-notice");
+const hasQuestions = agentNotes.some((note) => note.kind === "question");
 let refused = false;
 const updateSubmit = (count = unanswered().length) => {
   submitBtn.classList.toggle("has-unanswered", count > 0);
   if (submitArmed) return;
-  if (planApproval)
-    submitBtn.textContent = notes.size ? "Submit feedback" : "Approve plan";
-  else submitBtn.innerHTML = submitLabel;
+  if (planApproval) {
+    const [title, notice] = count
+      ? ["Answer questions", "Answer all questions before submitting."]
+      : notes.size
+        ? ["Submit feedback", "Feedback requires another review."]
+        : hasQuestions
+          ? ["Submit decisions", "Review again if decisions change plan."]
+          : ["Approve plan", "Approval starts implementation."];
+    submitBtn.textContent = title;
+    planNotice.textContent = notice;
+  } else submitBtn.innerHTML = submitLabel;
   if (count) {
     const badge = document.createElement("span");
     badge.className = "unanswered-count";
